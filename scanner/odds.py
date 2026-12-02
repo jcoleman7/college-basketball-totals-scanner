@@ -1,4 +1,4 @@
-"""Fetch NCAA basketball full-game totals from TheRundown."""
+"""Fetch NCAA and NBA full-game totals from TheRundown."""
 
 import os
 import requests
@@ -9,8 +9,12 @@ from dotenv import load_dotenv
 load_dotenv(dotenv_path=".env")
 
 BASE_URL = "https://therundown.io/api/v2"
-SPORT_ID = 5
 TOTAL_MARKET_ID = 3
+
+SPORT_IDS = {
+    "ncaa": 5,
+    "nba": 4,
+}
 
 BOOKS = {
     "19": "DraftKings",
@@ -19,14 +23,12 @@ BOOKS = {
 }
 
 
-def fetch_totals(game_date):
+def fetch_totals(game_date, league="ncaa"):
     """
-    Fetch main full-game totals for DraftKings, BetMGM, and FanDuel.
+    Fetch main full-game totals for supported sportsbooks.
 
-    game_date format: YYYYMMDD or YYYY-MM-DD
-
-    Returns one entry per sportsbook line.
-    Does not average sportsbook totals.
+    game_date: YYYYMMDD or YYYY-MM-DD
+    league: ncaa or nba
     """
 
     api_key = os.getenv("THERUNDOWN_API_KEY")
@@ -34,15 +36,19 @@ def fetch_totals(game_date):
     if not api_key:
         raise RuntimeError("THERUNDOWN_API_KEY is missing from .env")
 
-    game_date = game_date.replace("-", "")
+    league = league.lower()
 
+    if league not in SPORT_IDS:
+        raise ValueError("League must be 'ncaa' or 'nba'.")
+
+    sport_id = SPORT_IDS[league]
+
+    game_date = game_date.replace("-", "")
     formatted_date = (
         f"{game_date[:4]}-{game_date[4:6]}-{game_date[6:8]}"
     )
 
-    url = (
-        f"{BASE_URL}/sports/{SPORT_ID}/events/{formatted_date}"
-    )
+    url = f"{BASE_URL}/sports/{sport_id}/events/{formatted_date}"
 
     response = requests.get(
         url,
@@ -89,7 +95,6 @@ def fetch_totals(game_date):
             continue
 
         for market in event.get("markets", []):
-
             if (
                 market.get("market_id") != TOTAL_MARKET_ID
                 or market.get("period_id") != 0
@@ -97,12 +102,10 @@ def fetch_totals(game_date):
                 continue
 
             for participant in market.get("participants", []):
-
                 if participant.get("name") != "Over":
                     continue
 
                 for line in participant.get("lines", []):
-
                     for book_id, price_data in line.get(
                         "prices", {}
                     ).items():
@@ -123,3 +126,4 @@ def fetch_totals(game_date):
                         })
 
     return results
+
