@@ -5,6 +5,13 @@ from datetime import date
 from scanner.compare import compare_games
 from scanner.nba_compare import compare_nba_games
 
+@st.cache_data(ttl=120)
+def run_scan(league, game_date):
+    if league == "NBA":
+        return compare_nba_games(game_date)
+
+    return compare_games(game_date)
+
 
 st.set_page_config(
     page_title="Basketball Totals Scanner",
@@ -35,10 +42,7 @@ if st.button("🔄 Scan Games", type="primary"):
 
     with st.spinner("Fetching odds, stats, and schedules..."):
         try:
-            if league == "NBA":
-                matched, unmatched = compare_nba_games(game_date)
-            else:
-                matched, unmatched = compare_games(game_date)
+            matched, unmatched = run_scan(league, game_date)
 
             if not matched:
                 st.warning("No sportsbook lines could be matched for this date.")

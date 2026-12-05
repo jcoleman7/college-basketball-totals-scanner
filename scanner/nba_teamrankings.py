@@ -3,7 +3,7 @@
 from io import StringIO
 
 import pandas as pd
-import requests
+from playwright.sync_api import sync_playwright
 
 BASE = "https://www.teamrankings.com/nba/stat"
 
@@ -20,19 +20,32 @@ def _find_2026_table(html):
     for table in tables:
         if isinstance(table.columns, pd.MultiIndex):
             table.columns = [
-                " ".join(str(x) for x in col if str(x) != "nan").strip()
-                for col in table.columns
+                " ".join(
+                    str(part)
+                    for part in column
+                    if str(part).lower() != "nan"
+                ).strip()
+                for column in table.columns
             ]
 
-        cols = [str(c).strip() for c in table.columns]
+        columns = [str(column).strip() for column in table.columns]
 
         team_col = next(
-            (c for c in cols if c.lower() == "team" or c.lower().endswith(" team")),
+            (
+                column
+                for column in columns
+                if column.lower() == "team"
+                or column.lower().endswith(" team")
+            ),
             None,
         )
 
         year_col = next(
-            (c for c in cols if c == "2026" or c.endswith(" 2026")),
+            (
+                column
+                for column in columns
+                if column == "2026" or column.endswith(" 2026")
+            ),
             None,
         )
 
@@ -43,7 +56,11 @@ def _find_2026_table(html):
                 team = str(row[team_col]).strip()
                 raw = str(row[year_col]).strip().replace(",", "")
 
-                if not team or team.lower() in {"nan", "team"} or raw in {"--", "-", "nan"}:
+                if (
+                    not team
+                    or team.lower() in {"nan", "team"}
+                    or raw.lower() in {"--", "-", "nan"}
+                ):
                     continue
 
                 try:
@@ -54,30 +71,64 @@ def _find_2026_table(html):
             if result:
                 return result
 
-    raise RuntimeError("Could not find a TeamRankings NBA table with a 2026 column.")
+    raise RuntimeError(
+        "Could not find a TeamRankings NBA table with a 2026 column."
+    )
+
+
+def _fetch_stat_with_page(page, stat_name):
+    page.goto(
+        STAT_URLS[stat_name],
+        wait_until="domcontentloaded",
+        timeout=60000,
+    )
+
+    page.locator("table").first.wait_for(
+        state="visible",
+        timeout=30000,
+    )
+
+    return _find_2026_table(page.content())
 
 
 def fetch_stat(stat_name):
     if stat_name not in STAT_URLS:
         raise ValueError(f"Unknown stat: {stat_name}")
 
-    response = requests.get(
-        STAT_URLS[stat_name],
-        headers={"User-Agent": "Mozilla/5.0 (compatible; BasketballScanner/0.1)"},
-        timeout=25,
-    )
-    response.raise_for_status()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=False)
 
-    return _find_2026_table(response.text)
+        try:
+            page = browser.new_page()
+            return _fetch_stat_with_page(page, stat_name)
+        finally:
+            browser.close()
 
 
 def fetch_nba_team_stats():
-    datasets = {
-        name: fetch_stat(name)
-        for name in STAT_URLS
-    }
+    datasets = {}
 
-    teams = set.intersection(*(set(data) for data in datasets.values()))
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=False)
+
+        try:
+            page = browser.new_page()
+
+            for name in STAT_URLS:
+                print(f"Fetching NBA {name}...")
+                datasets[name] = _fetch_stat_with_page(page, name)
+
+        finally:
+            browser.close()
+
+    teams = set.intersection(
+        *(set(data) for data in datasets.values())
+    )
+
+    if len(teams) != 30:
+        raise RuntimeError(
+            f"Expected 30 NBA teams with all three stats, found {len(teams)}."
+        )
 
     return {
         team: {
